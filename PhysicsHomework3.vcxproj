@@ -132,7 +132,11 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="CDD.cpp" />
+    <ClCompile Include="main.cpp" />
     <ClCompile Include="Multi-rate.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="rope.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
