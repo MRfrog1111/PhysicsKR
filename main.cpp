@@ -1,19 +1,20 @@
 #include <SFML/Graphics.hpp>
-#include <cmath>
-#include <vector>
 #include <algorithm>
+#include <cmath>
 #include <iostream>
+#include <vector>
 
 // ==========================================
 // ПАРАМЕТРЫ СИМУЛЯЦИИ
 // ==========================================
-constexpr int kSegments = 25;       // Количество сегментов
+int kSegments = 25;                 // Количество сегментов
 constexpr float kSegLength = 14.f;  // Длина одного сегмента (пикс)
 constexpr int kIterations = 15;     // Сколько раз за кадр выравниваем длину
 
 constexpr bool kHasWeight = true;  // true = груз на конце, false = без груза
 constexpr float kWeightForce =
-    1.5f;  // Во сколько раз груз тяжелее обычного узла ЭТО ПОТОМ ПОМЕНЯТЬ НА СИЛУ С КОТОРОЙ ГРУЗ ДАВИТ НА ВЕРЕВКУ
+    1.5f;  // Во сколько раз груз тяжелее обычного узла ЭТО ПОТОМ ПОМЕНЯТЬ НА
+           // СИЛУ С КОТОРОЙ ГРУЗ ДАВИТ НА ВЕРЕВКУ
 
 constexpr float kGravity = 0.4f;  // Сила тяжести за кадр
 constexpr float kFriction =
@@ -27,12 +28,29 @@ struct Point {
   bool pinned = false;
 };
 
+bool segmentsIntersect(sf::Vector2f a, sf::Vector2f b, sf::Vector2f c,
+                       sf::Vector2f d) {
+  auto cross = [](sf::Vector2f u, sf::Vector2f v) {
+    return u.x * v.y - u.y * v.x;
+  };
+  sf::Vector2f r = b - a;
+  sf::Vector2f s = d - c;
+  float denom = cross(r, s);
+  if (std::abs(denom) < 1e-6f) return false;  // Параллельны
+
+  sf::Vector2f ac = c - a;
+  float t = cross(ac, s) / denom;
+  float u = cross(ac, r) / denom;
+  return t >= 0.f && t <= 1.f && u >= 0.f && u <= 1.f;
+}
+
 int main() {
   sf::RenderWindow window(sf::VideoMode({800, 600}), "Simple Rope");
   window.setFramerateLimit(60);
 
   // Создаём точки верёвки (от 0 до kSegments)
   std::vector<Point> pts(kSegments + 1);
+  std::vector<bool> segment_broken(kSegments, false);
   for (int i = 0; i <= kSegments; ++i) {
     pts[i].pos = {400.f + i * kSegLength, 100.f};
     pts[i].old_pos = pts[i].pos;
@@ -53,6 +71,7 @@ int main() {
   weight_dot.setFillColor(sf::Color::Cyan);
 
   bool dragging = false;
+  sf::Vector2i right_pressed = {-1, 0}, right_released = {-1, 0};
 
   while (window.isOpen()) {
     while (const std::optional event = window.pollEvent()) {
@@ -62,6 +81,37 @@ int main() {
       }
       if (const auto* b = event->getIf<sf::Event::MouseButtonReleased>()) {
         if (b->button == sf::Mouse::Button::Left) dragging = false;
+      }
+      if (const auto* b = event->getIf<sf::Event::KeyPressed>()) {
+        if (b->code == sf::Keyboard::Key::Up && kSegments != 25) {
+          ++kSegments;
+          pts[kSegments].pos = {pts[kSegments - 1].pos.x + kSegLength,
+                                pts[kSegments - 1].pos.y};
+          pts[kSegments].old_pos = pts[kSegments].pos;
+        }
+      }
+      if (const auto* b = event->getIf<sf::Event::KeyPressed>()) {
+        if (b->code == sf::Keyboard::Key::Down && kSegments > 1) {
+          pts[kSegments].pinned = false;
+          --kSegments;
+        }
+      }
+      if (const auto* b = event->getIf<sf::Event::MouseButtonPressed>()) {
+        if (b->button == sf::Mouse::Button::Right) right_pressed = b->position;
+      }
+      if (const auto* b = event->getIf<sf::Event::MouseButtonReleased>()) {
+        if (b->button == sf::Mouse::Button::Right) right_released = b->position;
+        sf::Vector2f p1 = window.mapPixelToCoords(right_pressed);
+        sf::Vector2f p2 = window.mapPixelToCoords(right_released);
+
+        // Проверяем каждый сегмент верёвки
+        for (int i = 0; i < kSegments; ++i) {
+          if (segment_broken[i]) continue;
+          if (segmentsIntersect(p1, p2, pts[i].pos, pts[i + 1].pos)) {
+            segment_broken[i] = true;
+            break;  // режем только один сегмент за раз
+          }
+        }
       }
     }
 
@@ -87,6 +137,9 @@ int main() {
     // 2. Удерживаем расстояние между соседними точками и не пускаем ниже пола
     for (int iter = 0; iter < kIterations; ++iter) {
       for (int i = 0; i < kSegments; ++i) {
+        if (segment_broken[i])
+          continue;  // <-- разорванный сегмент не стягиваем
+
         sf::Vector2f delta = pts[i + 1].pos - pts[i].pos;
         float dist = std::sqrt(delta.x * delta.x + delta.y * delta.y);
         if (dist == 0.f) continue;
@@ -111,7 +164,7 @@ int main() {
       }
     }
 
-     // =========================================================================
+    // =========================================================================
     // ПОДСЧЁТ ОШИБКИ РАСТЯЖЕНИЯ
     // =========================================================================
     float max_error = 0.f;  // Переменная для хранения самой большой ошибки
@@ -140,8 +193,14 @@ int main() {
     // Линии сегментов
     sf::VertexArray lines(sf::PrimitiveType::Lines, kSegments * 2);
     for (int i = 0; i < kSegments; ++i) {
-      lines[i * 2].position = pts[i].pos;
-      lines[i * 2 + 1].position = pts[i + 1].pos;
+      if (segment_broken[i]) {
+        // Дублируем точку, чтобы линия нулевой длины не рисовалась
+        lines[i * 2].position = pts[i].pos;
+        lines[i * 2 + 1].position = pts[i].pos;
+      } else {
+        lines[i * 2].position = pts[i].pos;
+        lines[i * 2 + 1].position = pts[i + 1].pos;
+      }
     }
     window.draw(lines);
 
@@ -151,7 +210,7 @@ int main() {
 
     // Груз на конце
     if (kHasWeight) {
-      weight_dot.setPosition(pts.back().pos);
+      weight_dot.setPosition(pts[kSegments].pos);
       window.draw(weight_dot);
     }
 
