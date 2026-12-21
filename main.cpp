@@ -1,6 +1,8 @@
 #include <SFML/Graphics.hpp>
 #include <cmath>
 #include <vector>
+#include <algorithm>
+#include <iostream>
 
 // ==========================================
 // ПАРАМЕТРЫ СИМУЛЯЦИИ
@@ -107,6 +109,28 @@ int main() {
           pts[i].pos.y = kFloorY;
         }
       }
+    }
+
+     // =========================================================================
+    // ПОДСЧЁТ ОШИБКИ РАСТЯЖЕНИЯ
+    // =========================================================================
+    float max_error = 0.f;  // Переменная для хранения самой большой ошибки
+                            // среди всех сегментов
+    for (int i = 0; i < kSegments; ++i) {
+      sf::Vector2f delta = pts[i + 1].pos - pts[i].pos;
+      float dist = std::sqrt(delta.x * delta.x + delta.y * delta.y);
+
+      // Относительная ошибка: насколько текущая длина отличается от идеальной
+      // (в долях)
+      float error = std::abs(dist - kSegLength) / kSegLength;
+      max_error = std::max(max_error, error);
+    }
+
+    // Выводим ошибку в процентах каждые 30 кадров (раз в полсекунды), чтобы не
+    // засорять консоль
+    static int frame_count = 0;
+    if (++frame_count % 30 == 0) {
+      std::cout << "Maks. oshibka dliny: " << (max_error * 100.f) << "%\n";
     }
 
     // 3. Отрисовка
