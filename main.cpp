@@ -33,6 +33,7 @@ struct Point {
   sf::Vector2f pos;
   sf::Vector2f pred_pos;
   sf::Vector2f vel;
+  bool pinned = false;
   float inv_mass = 1.0f;
 };
 
@@ -124,167 +125,169 @@ int main() {
   float iter_stiffness = 1.0f - std::pow(1.0f - kStiffness, 1.0f / kIterations);
 
   while (window.isOpen()) {
-    while (const std::optional event = window.pollEvent()) {
-      if (event->is<sf::Event::Closed>()) window.close();
-      if (const auto* b = event->getIf<sf::Event::MouseButtonPressed>()) {
-        if (b->button == sf::Mouse::Button::Left) dragging = true;
-      }
-      if (const auto* b = event->getIf<sf::Event::MouseButtonReleased>()) {
-        if (b->button == sf::Mouse::Button::Left) dragging = false;
-      }
-      if (const auto* b = event->getIf<sf::Event::KeyPressed>()) {
-        if (b->code == sf::Keyboard::Key::Up && kSegments != 25) {
-          ++kSegments;
-          pts[kSegments].pos = {pts[kSegments - 1].pos.x + kSegLength,
-                                pts[kSegments - 1].pos.y};
-          pts[kSegments].old_pos = pts[kSegments].pos;
-        }
-      }
-      if (const auto* b = event->getIf<sf::Event::KeyPressed>()) {
-        if (b->code == sf::Keyboard::Key::Down && kSegments > 1) {
-          pts[kSegments].pinned = false;
-          --kSegments;
-        }
-      }
-      if (const auto* b = event->getIf<sf::Event::MouseButtonPressed>()) {
-        if (b->button == sf::Mouse::Button::Right) right_pressed = b->position;
-      }
-      if (const auto* b = event->getIf<sf::Event::MouseButtonReleased>()) {
-        if (b->button == sf::Mouse::Button::Right) right_released = b->position;
-        sf::Vector2f p1 = window.mapPixelToCoords(right_pressed);
-        sf::Vector2f p2 = window.mapPixelToCoords(right_released);
-
-        // Проверяем каждый сегмент верёвки
-        for (int i = 0; i < kSegments; ++i) {
-          if (segment_broken[i]) continue;
-          if (segmentsIntersect(p1, p2, pts[i].pos, pts[i + 1].pos)) {
-            segment_broken[i] = true;
-            break;  // режем только один сегмент за раз
+      while (const std::optional event = window.pollEvent()) {
+          if (event->is<sf::Event::Closed>()) window.close();
+          if (const auto* b = event->getIf<sf::Event::MouseButtonPressed>()) {
+              if (b->button == sf::Mouse::Button::Left) dragging = true;
           }
-        }
+          if (const auto* b = event->getIf<sf::Event::MouseButtonReleased>()) {
+              if (b->button == sf::Mouse::Button::Left) dragging = false;
+          }
+          if (const auto* b = event->getIf<sf::Event::KeyPressed>()) {
+              if (b->code == sf::Keyboard::Key::Up && kSegments != 25) {
+                  ++kSegments;
+                  pts[kSegments].pos = { pts[kSegments - 1].pos.x + kSegLength,
+                                        pts[kSegments - 1].pos.y };
+                  pts[kSegments].pred_pos = pts[kSegments].pos;
+              }
+          }
+          if (const auto* b = event->getIf<sf::Event::KeyPressed>()) {
+              if (b->code == sf::Keyboard::Key::Down && kSegments > 1) {
+                  pts[kSegments].pinned = false;
+                  --kSegments;
+              }
+          }
+          if (const auto* b = event->getIf<sf::Event::MouseButtonPressed>()) {
+              if (b->button == sf::Mouse::Button::Right) right_pressed = b->position;
+          }
+          if (const auto* b = event->getIf<sf::Event::MouseButtonReleased>()) {
+              if (b->button == sf::Mouse::Button::Right) right_released = b->position;
+              sf::Vector2f p1 = window.mapPixelToCoords(right_pressed);
+              sf::Vector2f p2 = window.mapPixelToCoords(right_released);
+
+              // Проверяем каждый сегмент верёвки
+              for (int i = 0; i < kSegments; ++i) {
+                  if (segment_broken[i]) continue;
+                  if (segmentsIntersect(p1, p2, pts[i].pos, pts[i + 1].pos)) {
+                      segment_broken[i] = true;
+                      break;  // режем только один сегмент за раз
+                  }
+              }
+          }
       }
-    }
 
-    // Двигаем точку крепления мышью
-    if (dragging) {
-      pts[0].pos = window.mapPixelToCoords(sf::Mouse::getPosition(window));
-      pts[0].pred_pos = pts[0].pos;
-      pts[0].vel = { 0.f, 0.f };
-    }
-
-   //1 интегрирование сил и предсказание позиции
-    for (int i = 0; i <= kSegments; i++) {
-        if (pts[i].inv_mass == 0.0f) {
-            pts[i].pred_pos = pts[i].pos;
-            continue;
-        }
-
-        pts[i].vel.y += kGravity * kDt;
-        pts[i].vel *= kFriction;
-        pts[i].pred_pos = pts[i].pos + pts[i].vel * kDt;
-    }
-
-    //2 проецирование ограничений
-    for (int iter = 0; iter < kIterations; ++iter) {
-        for (int i = 0; i < kSegments; ++i) {
-            float w1 = pts[i].inv_mass;
-            float w2 = pts[i + 1].inv_mass;
-            float w_sum = w1 + w2;
-            if (w_sum == 0.0f) continue;
-
-            sf::Vector2f delta = pts[i + 1].pred_pos - pts[i].pred_pos;
-            float dist = std::sqrt(delta.x * delta.x + delta.y * delta.y);
-            if (dist == 0.0f) continue;
-
-            float diff = (dist - kSegLength) / dist;
-            sf::Vector2f correction = delta * diff * iter_stiffness;
-
-            pts[i].pred_pos += correction * (w1 / w_sum);
-            pts[i + 1].pred_pos -= correction * (w2 / w_sum);
-        }
-
-        for (int i = 0; i <= kSegments; ++i) {
-            if (pts[i].inv_mass == 0.0f) continue;
-
-            float point_radius = (kHasWeight && i == kSegments) ? kWeightRadius : 0.f;
-
-            if (pts[i].pred_pos.y > kFloorY) {
-                pts[i].pred_pos.y = kFloorY;
-            }
-
-            sf::Vector2f to_point = pts[i].pred_pos - kCirclePos;
-            float dist = std::sqrt(to_point.x * to_point.x + to_point.y * to_point.y);
-            float min_dist = kCircleRadius + point_radius;
-
-            if (dist < min_dist) {
-                if (dist > 0.0001f) {
-                    pts[i].pred_pos = kCirclePos + (to_point / dist) * min_dist;
-                }
-                else {
-                    pts[i].pred_pos.y = kCirclePos.y - min_dist;
-                }
-            }
-        }
-    }
-
-    //3 обновление реальной скорости и позиции
-    for (int i = 0; i <= kSegments; ++i) {
-        if (pts[i].inv_mass == 0.0f) continue;
-
-        pts[i].vel = (pts[i].pred_pos - pts[i].pos) / kDt;
-        pts[i].pos = pts[i].pred_pos;
-    }
-
-    float max_error = 0.f;
-    for (int i = 0; i < kSegments; ++i) {
-      for (int i = 0; i < kSegments; ++i) {
-        if (segment_broken[i])
-          continue;  // <-- разорванный сегмент не стягиваем
-
-        sf::Vector2f delta = pts[i + 1].pos - pts[i].pos;
-        float dist = std::sqrt(delta.x * delta.x + delta.y * delta.y);
-        float error = std::abs(dist - kSegLength) / kSegLength;
-        max_error = std::max(max_error, error);
-    }
-
-    static int frame_count = 0;
-    if (++frame_count % 30 == 0) {
-        std::cout << "Maks. oshibka dliny: " << (max_error * 100.f) << "%\n";
-    }
-
-    // Отрисовка
-    window.clear(sf::Color::Black);
-    window.draw(floor_rect);
-    window.draw(obstacle_circle);
-    window.draw(left_eye);
-    window.draw(right_eye);
-    window.draw(smile);
-
-    // Линии сегментов
-    sf::VertexArray lines(sf::PrimitiveType::Lines, kSegments * 2);
-    for (int i = 0; i < kSegments; ++i) {
-      if (segment_broken[i]) {
-        // Дублируем точку, чтобы линия нулевой длины не рисовалась
-        lines[i * 2].position = pts[i].pos;
-        lines[i * 2 + 1].position = pts[i].pos;
-      } else {
-        lines[i * 2].position = pts[i].pos;
-        lines[i * 2 + 1].position = pts[i + 1].pos;
+      // Двигаем точку крепления мышью
+      if (dragging) {
+          pts[0].pos = window.mapPixelToCoords(sf::Mouse::getPosition(window));
+          pts[0].pred_pos = pts[0].pos;
+          pts[0].vel = { 0.f, 0.f };
       }
-    }
-    window.draw(lines);
 
-    // Точка крепления
-    anchor_dot.setPosition(pts[0].pos);
-    window.draw(anchor_dot);
+      //1 интегрирование сил и предсказание позиции
+      for (int i = 0; i <= kSegments; i++) {
+          if (pts[i].inv_mass == 0.0f) {
+              pts[i].pred_pos = pts[i].pos;
+              continue;
+          }
 
-    // Груз на конце
-    if (kHasWeight) {
-      weight_dot.setPosition(pts[kSegments].pos);
-      window.draw(weight_dot);
-    }
+          pts[i].vel.y += kGravity * kDt;
+          pts[i].vel *= kFriction;
+          pts[i].pred_pos = pts[i].pos + pts[i].vel * kDt;
+      }
 
-    window.display();
+      //2 проецирование ограничений
+      for (int iter = 0; iter < kIterations; ++iter) {
+          for (int i = 0; i < kSegments; ++i) {
+              if (segment_broken[i]) continue;
+
+              float w1 = pts[i].inv_mass;
+              float w2 = pts[i + 1].inv_mass;
+              float w_sum = w1 + w2;
+              if (w_sum == 0.0f) continue;
+
+              sf::Vector2f delta = pts[i + 1].pred_pos - pts[i].pred_pos;
+              float dist = std::sqrt(delta.x * delta.x + delta.y * delta.y);
+              if (dist == 0.0f) continue;
+
+              float diff = (dist - kSegLength) / dist;
+              sf::Vector2f correction = delta * diff * iter_stiffness;
+
+              pts[i].pred_pos += correction * (w1 / w_sum);
+              pts[i + 1].pred_pos -= correction * (w2 / w_sum);
+          }
+
+          for (int i = 0; i <= kSegments; ++i) {
+              if (pts[i].inv_mass == 0.0f) continue;
+
+              float point_radius = (kHasWeight && i == kSegments) ? kWeightRadius : 0.f;
+
+              if (pts[i].pred_pos.y > kFloorY - point_radius) {
+                  pts[i].pred_pos.y = kFloorY - point_radius;
+              }
+
+              sf::Vector2f to_point = pts[i].pred_pos - kCirclePos;
+              float dist = std::sqrt(to_point.x * to_point.x + to_point.y * to_point.y);
+              float min_dist = kCircleRadius + point_radius;
+
+              if (dist < min_dist) {
+                  if (dist > 0.0001f) {
+                      pts[i].pred_pos = kCirclePos + (to_point / dist) * min_dist;
+                  }
+                  else {
+                      pts[i].pred_pos.y = kCirclePos.y - min_dist;
+                  }
+              }
+          }
+      }
+
+      //3 обновление реальной скорости и позиции
+      for (int i = 0; i <= kSegments; ++i) {
+          if (pts[i].inv_mass == 0.0f) continue;
+
+          pts[i].vel = (pts[i].pred_pos - pts[i].pos) / kDt;
+          pts[i].pos = pts[i].pred_pos;
+      }
+
+      float max_error = 0.f;
+          for (int i = 0; i < kSegments; ++i) {
+              if (segment_broken[i])
+                  continue;  // <-- разорванный сегмент не стягиваем
+
+              sf::Vector2f delta = pts[i + 1].pos - pts[i].pos;
+              float dist = std::sqrt(delta.x * delta.x + delta.y * delta.y);
+              float error = std::abs(dist - kSegLength) / kSegLength;
+              max_error = std::max(max_error, error);
+          }
+
+          static int frame_count = 0;
+          if (++frame_count % 30 == 0) {
+              std::cout << "Maks. oshibka dliny: " << (max_error * 100.f) << "%\n";
+          }
+
+          // Отрисовка
+          window.clear(sf::Color::Black);
+          window.draw(floor_rect);
+          window.draw(obstacle_circle);
+          window.draw(left_eye);
+          window.draw(right_eye);
+          window.draw(smile);
+
+          // Линии сегментов
+          sf::VertexArray lines(sf::PrimitiveType::Lines, kSegments * 2);
+          for (int i = 0; i < kSegments; ++i) {
+              if (segment_broken[i]) {
+                  // Дублируем точку, чтобы линия нулевой длины не рисовалась
+                  lines[i * 2].position = pts[i].pos;
+                  lines[i * 2 + 1].position = pts[i].pos;
+              }
+              else {
+                  lines[i * 2].position = pts[i].pos;
+                  lines[i * 2 + 1].position = pts[i + 1].pos;
+              }
+          }
+          window.draw(lines);
+
+          // Точка крепления
+          anchor_dot.setPosition(pts[0].pos);
+          window.draw(anchor_dot);
+
+          // Груз на конце
+          if (kHasWeight) {
+              weight_dot.setPosition(pts[kSegments].pos);
+              window.draw(weight_dot);
+          }
+
+          window.display();
   }
 
   return 0;
